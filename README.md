@@ -1,0 +1,106 @@
+# TriQuotaWidget
+
+Windows 桌面置顶悬浮窗，在本机只读探测并展示 Antigravity、OpenAI Codex 与 DeepSeek 三路额度或余额。
+
+## 功能特性
+
+- 同时监控三路提供商，可在托盘菜单中分别开关：
+  - **Antigravity**：Gemini 的 5 小时与周剩余额度、重置倒计时；可展开 Claude / GPT 第三方额度池。
+  - **OpenAI Codex**：5 小时与周剩余额度、订阅套餐标签。
+  - **DeepSeek**：充值余额与赠送余额。
+- 暗色无边框悬浮窗，支持拖动、边缘缩放，并记住位置与尺寸。
+- 三种布局：紧凑小条（高度低于 125 或开启紧凑模式，显示 `G` / `C` / `DS`）、窄窗竖排卡片（宽度低于 620）、宽窗两列卡片（宽度 ≥ 620）。
+- 默认窗口 720×520，紧凑小条 600×66；默认置顶，默认透明度 0.95，默认每 60 秒自动刷新，默认关闭紧凑模式。
+- 透明度可在 96% / 85% / 72% / 60% 间循环；界面支持中文与英文。
+- 系统托盘常驻。打开 Antigravity 时可自动弹出并刷新；手动隐藏后不会反复弹出。
+- 默认仅在对应软件运行时查询 Codex 与 DeepSeek；未运行时显示“未启动”，可手动查一次。
+- 单实例运行。再次启动会唤醒已有窗口。
+
+## 运行与构建要求
+
+- Windows 10 / 11
+- 系统自带 .NET Framework 4.8（使用 `Framework64\v4.0.30319\csc.exe` 编译）
+- 无需安装 Visual Studio、.NET SDK、Node.js 或 Python 即可构建本仓库
+
+在仓库根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+```
+
+成功后生成 `dist\TriQuotaWidget.exe`，并把 `probes\` 复制到 `dist\probes\`。
+
+## 运行与自测
+
+```powershell
+.\dist\TriQuotaWidget.exe
+.\dist\TriQuotaWidget.exe --tray
+.\dist\TriQuotaWidget.exe --self-test
+.\dist\TriQuotaWidget.exe --dump-json
+```
+
+- 直接运行：显示悬浮窗并驻留托盘。
+- `--tray`：启动后先藏到托盘。
+- `--self-test`：运行内置解析与设置自测，全部通过时退出码为 0。
+- `--dump-json`：向标准输出打印当前三路快照 JSON。
+
+可选环境变量（用于非常规安装位置或数据目录）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `TRIQUOTA_DATA_DIR` | 覆盖本程序数据目录 |
+| `AGY_CLI_PATH` | 指定 `agy.exe` |
+| `CODEX_CLI_PATH` | 指定 `codex.exe` / `codex.cmd` |
+| `CODEX_HOME` | 指定 Codex 数据目录 |
+| `DSH_CLI_PATH` | 指定 `dsh.cmd` |
+| `DEEPSEEK_API_KEY` | DeepSeek 账号与本地探针都不可用时，用于请求官方余额接口 |
+
+## CLI 参数
+
+共 11 个开关。未列出的参数会被忽略。
+
+| 参数 | 说明 |
+| --- | --- |
+| `--self-test` | 运行内置自测并退出 |
+| `--dump-json` | 采集三路额度并输出 JSON |
+| `--force-all` | 与 `--dump-json` 一起使用时，即使 Codex / DeepSeek 未运行也强制查询 |
+| `--tray` | 启动 GUI 后先隐藏到托盘 |
+| `--plugin-mode` | 跟随 Antigravity 窗口时，关闭判定增加短暂宽限 |
+| `--preview-shot <png> [宽] [高] [compact]` | 渲染预览 PNG；默认按 720×520，并额外写出 `<文件名>-compact.png`。`compact` 可写在末尾 |
+| `--mock-not-running` | 与 `--preview-shot` 一起使用时，将 Codex 与 DeepSeek 显示为未启动 |
+| `--diagnostics` | 打印数据目录、设置路径、窗口状态与开机启动信息 |
+| `--autostart-on` | 写入当前用户开机启动项 |
+| `--autostart-off` | 删除当前用户开机启动项 |
+| `--autostart-status` | 查询开机启动是否已指向当前程序 |
+
+## 数据与隐私
+
+本程序在本机做只读探测，不写入各提供商的凭据，也不把采集结果上传到第三方服务。
+
+- **Antigravity**：优先读取本机 `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json`，向本机 language server 查询额度摘要；必要时调用本机 `agy usage --json`。
+- **OpenAI Codex**：通过本机 Codex CLI 的 `app-server` 读取额度；失败时只读 `%CODEX_HOME%\sessions`（默认 `%USERPROFILE%\.codex\sessions`）中的会话缓存。
+- **DeepSeek**：优先只读 `%USERPROFILE%\.dsh\.credentials.yaml` 中的已有登录令牌，请求 DeepSeek Platform 钱包摘要；失败时用本机 DeepSeek Harness 运行仓库内探针；再失败且设置了 `DEEPSEEK_API_KEY` 时，才请求官方 `/user/balance`。
+- 本程序自己的设置保存在 `%LOCALAPPDATA%\TriQuotaWidget\settings.json`（可用 `TRIQUOTA_DATA_DIR` 覆盖）。若旁边找不到匹配的探针文件，会把内置探针释放到该数据目录下的 `probes\v2`。
+- 开机启动只写入当前用户 `Run` 注册表项，内容为当前可执行文件路径。
+
+查询过程会按上表访问本机服务或对应官方接口，用于读取额度或余额。请勿把 `settings.json`、凭据文件或密钥提交到公开仓库。
+
+## 仓库目录结构
+
+```text
+TriQuotaWidget/
+├── src/                      C# 源码（窗口、托盘、采集、设置、自测）
+├── probes/                   DeepSeek 余额探针脚本与补丁
+│   ├── dsh-balance-probe.mjs
+│   └── dsh-balance-patch.yml
+├── build.ps1                 使用系统 csc.exe 编译到 dist/
+├── README.md
+├── LICENSE
+└── .gitignore
+```
+
+`dist/`、`backup/`、日志、临时文件、本地 `settings.json` 与密钥类文件由 `.gitignore` 排除。
+
+## License
+
+本项目以 [MIT License](LICENSE) 发布。

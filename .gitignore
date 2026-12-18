@@ -1,0 +1,15 @@
+dist/
+backup/
+*.log
+*.tmp
+settings.json
+.gemini-implementation-*
+.env*
+*.pem
+*.key
+*.pfx
+bin/
+obj/
+.vs/
+Thumbs.db
+.DS_Store
