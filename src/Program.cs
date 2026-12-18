@@ -295,7 +295,7 @@ namespace TriQuotaWidget
                 string compactPath = BuildCompactPreviewPath(path);
                 window.RenderPreviewToPng(
                     compactPath,
-                    (int)Math.Round(WidgetWindow.CompactDefaultWidth),
+                    (int)Math.Round(WidgetWindow.ResolveCompactWidth(settings)),
                     (int)Math.Round(WidgetWindow.CompactDefaultHeight),
                     true);
                 try

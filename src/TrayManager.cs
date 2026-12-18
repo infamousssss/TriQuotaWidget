@@ -26,6 +26,7 @@ namespace TriQuotaWidget
         private readonly ToolStripMenuItem _antigravityItem;
         private readonly ToolStripMenuItem _codexItem;
         private readonly ToolStripMenuItem _deepSeekItem;
+        private readonly ToolStripMenuItem _commandCodeItem;
         private readonly ToolStripMenuItem _autoStartItem;
         private readonly ToolStripMenuItem _languageMenu;
         private readonly ToolStripMenuItem _languageZhItem;
@@ -69,6 +70,7 @@ namespace TriQuotaWidget
             _antigravityItem = CreateMonitoringItem("Antigravity", MonitoringOption.Antigravity);
             _codexItem = CreateMonitoringItem("Codex", MonitoringOption.Codex);
             _deepSeekItem = CreateMonitoringItem("DeepSeek", MonitoringOption.DeepSeek);
+            _commandCodeItem = CreateMonitoringItem("Command Code", MonitoringOption.CommandCode);
             _autoStartItem = new ToolStripMenuItem();
             _autoStartItem.CheckOnClick = false;
             _autoStartItem.Click += delegate { _host.ToggleAutoStart(); };
@@ -93,6 +95,7 @@ namespace TriQuotaWidget
             _menu.Items.Add(_antigravityItem);
             _menu.Items.Add(_codexItem);
             _menu.Items.Add(_deepSeekItem);
+            _menu.Items.Add(_commandCodeItem);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_compactItem);
             _menu.Items.Add(_autoFollowItem);
@@ -224,6 +227,7 @@ namespace TriQuotaWidget
             _antigravityItem.Checked = _host.Settings.AntigravityEnabled;
             _codexItem.Checked = _host.Settings.CodexEnabled;
             _deepSeekItem.Checked = _host.Settings.DeepSeekEnabled;
+            _commandCodeItem.Checked = _host.Settings.CommandCodeEnabled;
             _topmostItem.Checked = _host.Settings.Topmost;
             _topmostItem.ForeColor = _topmostItem.Checked ? SystemColors.Highlight : SystemColors.MenuText;
             _autoFollowItem.Checked = _host.Settings.AutoFollowAntigravity;

@@ -52,7 +52,8 @@ namespace TriQuotaWidget
             AppSettings settings, bool forceCodex, bool forceDeepSeek,
             CancellationToken antigravityCancellation = default(CancellationToken),
             CancellationToken codexCancellation = default(CancellationToken),
-            CancellationToken deepSeekCancellation = default(CancellationToken))
+            CancellationToken deepSeekCancellation = default(CancellationToken),
+            CancellationToken commandCodeCancellation = default(CancellationToken))
         {
             Task<AntigravityQuota> antigravity = settings.AntigravityEnabled
                 ? CollectAntigravityAsync(antigravityCancellation) : Task.FromResult<AntigravityQuota>(null);
@@ -60,9 +61,11 @@ namespace TriQuotaWidget
                 ? CollectCodexAsync(forceCodex, settings.QueryOnlyWhenRunning, codexCancellation) : Task.FromResult<CodexQuota>(null);
             Task<DeepSeekQuota> deepSeek = settings.DeepSeekEnabled
                 ? CollectDeepSeekAsync(forceDeepSeek, settings.QueryOnlyWhenRunning, deepSeekCancellation) : Task.FromResult<DeepSeekQuota>(null);
+            Task<CommandCodeQuota> commandCode = settings.CommandCodeEnabled
+                ? CollectCommandCodeAsync(commandCodeCancellation) : Task.FromResult<CommandCodeQuota>(null);
             try
             {
-                await Task.WhenAll(antigravity, codex, deepSeek).ConfigureAwait(false);
+                await Task.WhenAll(antigravity, codex, deepSeek, commandCode).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -73,7 +76,8 @@ namespace TriQuotaWidget
                 FetchedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 Antigravity = antigravity.Status == TaskStatus.RanToCompletion ? antigravity.Result : null,
                 Codex = codex.Status == TaskStatus.RanToCompletion ? codex.Result : null,
-                DeepSeek = deepSeek.Status == TaskStatus.RanToCompletion ? deepSeek.Result : null
+                DeepSeek = deepSeek.Status == TaskStatus.RanToCompletion ? deepSeek.Result : null,
+                CommandCode = commandCode.Status == TaskStatus.RanToCompletion ? commandCode.Result : null
             };
         }
 

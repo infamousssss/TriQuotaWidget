@@ -133,12 +133,53 @@ namespace TriQuotaWidget
         }
     }
 
+    public class CommandCodeQuota
+    {
+        public bool Ok { get; set; }
+        public string State { get; set; }
+        public string Source { get; set; }
+        public string PlanId { get; set; }
+        public string PlanName { get; set; }
+        public string PlanStatus { get; set; }
+        public double MonthlyCredits { get; set; }
+        public double PurchasedCredits { get; set; }
+        public double FreeCredits { get; set; }
+        public bool HasCreditsInfo { get; set; }
+        public int? DaysLeft { get; set; }
+        public string CurrentPeriodEnd { get; set; }
+        public QuotaBucket FiveHour { get; set; }
+        public QuotaBucket Weekly { get; set; }
+        public string Error { get; set; }
+        public string ErrorCode { get; set; }
+
+        public CommandCodeQuota()
+        {
+            Ok = false;
+            State = "error";
+            Source = "none";
+            PlanId = null;
+            PlanName = null;
+            PlanStatus = null;
+            MonthlyCredits = 0;
+            PurchasedCredits = 0;
+            FreeCredits = 0;
+            HasCreditsInfo = false;
+            DaysLeft = null;
+            CurrentPeriodEnd = null;
+            FiveHour = null;
+            Weekly = null;
+            Error = null;
+            ErrorCode = null;
+        }
+    }
+
     public class TriQuotaSnapshot
     {
         public string FetchedAt { get; set; }
         public AntigravityQuota Antigravity { get; set; }
         public CodexQuota Codex { get; set; }
         public DeepSeekQuota DeepSeek { get; set; }
+        public CommandCodeQuota CommandCode { get; set; }
 
         public TriQuotaSnapshot()
         {
@@ -146,6 +187,7 @@ namespace TriQuotaWidget
             Antigravity = null;
             Codex = null;
             DeepSeek = null;
+            CommandCode = null;
         }
     }
 
@@ -165,6 +207,7 @@ namespace TriQuotaWidget
         public bool AntigravityEnabled { get; set; }
         public bool CodexEnabled { get; set; }
         public bool DeepSeekEnabled { get; set; }
+        public bool CommandCodeEnabled { get; set; }
         public int RefreshIntervalSeconds { get; set; }
         public bool ShowThirdPartyPool { get; set; }
 
@@ -184,6 +227,7 @@ namespace TriQuotaWidget
             AntigravityEnabled = true;
             CodexEnabled = true;
             DeepSeekEnabled = true;
+            CommandCodeEnabled = true;
             RefreshIntervalSeconds = 60;
             ShowThirdPartyPool = false;
         }

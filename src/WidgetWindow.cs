@@ -22,13 +22,15 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace TriQuotaWidget
 {
-    internal enum MonitoringOption { AutoRefresh, Antigravity, Codex, DeepSeek }
+    internal enum MonitoringOption { AutoRefresh, Antigravity, Codex, DeepSeek, CommandCode }
 
     public class WidgetWindow : Window
     {
         public const double CompactDefaultWidth = 600.0;
         public const double CompactDefaultHeight = 66.0;
+        private const double CompactWideDefaultWidth = 700.0;
         private const double CompactMinWidth = 560.0;
+        private const double CompactWideMinWidth = 660.0;
         private const double ExpandedMinWidth = 280.0;
         private const double DefaultExpandedWidth = 720.0;
         private const double DefaultExpandedHeight = 520.0;
@@ -56,10 +58,14 @@ namespace TriQuotaWidget
         private static readonly Color CodexAccentEnd = Color.FromRgb(0x10, 0xB9, 0x81);
         private static readonly Color DeepSeekAccentStart = Color.FromRgb(0x63, 0x66, 0xF1);
         private static readonly Color DeepSeekAccentEnd = Color.FromRgb(0x8B, 0x5C, 0xF6);
+        private static readonly Color CommandCodeAccentStart = Color.FromRgb(0xF9, 0x73, 0x16);
+        private static readonly Color CommandCodeAccentEnd = Color.FromRgb(0xFB, 0xBF, 0x24);
         private static readonly Color AntigravityBarStart = Color.FromRgb(0x22, 0xD3, 0xEE);
         private static readonly Color AntigravityBarEnd = Color.FromRgb(0x38, 0xBD, 0xF8);
         private static readonly Color CodexBarStart = Color.FromRgb(0x34, 0xD3, 0x99);
         private static readonly Color CodexBarEnd = Color.FromRgb(0x10, 0xB9, 0x81);
+        private static readonly Color CommandCodeBarStart = Color.FromRgb(0xF9, 0x73, 0x16);
+        private static readonly Color CommandCodeBarEnd = Color.FromRgb(0xFB, 0xBF, 0x24);
         private static readonly Color ThirdPartyBarStart = Color.FromRgb(0xA7, 0x8B, 0xFA);
         private static readonly Color ThirdPartyBarEnd = Color.FromRgb(0x22, 0xD3, 0xEE);
 
@@ -81,6 +87,7 @@ namespace TriQuotaWidget
         private CancellationTokenSource _antigravityLifetime = new CancellationTokenSource();
         private CancellationTokenSource _codexLifetime = new CancellationTokenSource();
         private CancellationTokenSource _deepSeekLifetime = new CancellationTokenSource();
+        private CancellationTokenSource _commandCodeLifetime = new CancellationTokenSource();
         private bool _automaticRefresh;
         private double _lastExpandedWidth;
         private double _lastExpandedHeight;
@@ -168,6 +175,20 @@ namespace TriQuotaWidget
         public AppSettings Settings
         {
             get { return _settings; }
+        }
+
+        // The Command Code pill adds a fourth provider; give the strip enough
+        // room that both of its percentages stay readable.
+        public static double ResolveCompactWidth(AppSettings settings)
+        {
+            return settings != null && settings.CommandCodeEnabled
+                ? CompactWideDefaultWidth : CompactDefaultWidth;
+        }
+
+        private static double ResolveCompactMinWidth(AppSettings settings)
+        {
+            return settings != null && settings.CommandCodeEnabled
+                ? CompactWideMinWidth : CompactMinWidth;
         }
 
         public bool IsRefreshing
@@ -496,6 +517,13 @@ namespace TriQuotaWidget
                         ResetRefreshLifetime(ref _deepSeekLifetime);
                     }
                     break;
+                case MonitoringOption.CommandCode:
+                    _settings.CommandCodeEnabled = !_settings.CommandCodeEnabled;
+                    if (!_settings.CommandCodeEnabled)
+                    {
+                        ResetRefreshLifetime(ref _commandCodeLifetime);
+                    }
+                    break;
             }
             SaveSettingsNow();
             RebuildContent();
@@ -544,6 +572,7 @@ namespace TriQuotaWidget
             AddMonitoringMenuItem(menu, () => "Antigravity", () => _settings.AntigravityEnabled, MonitoringOption.Antigravity);
             AddMonitoringMenuItem(menu, () => "Codex", () => _settings.CodexEnabled, MonitoringOption.Codex);
             AddMonitoringMenuItem(menu, () => "DeepSeek", () => _settings.DeepSeekEnabled, MonitoringOption.DeepSeek);
+            AddMonitoringMenuItem(menu, () => "Command Code", () => _settings.CommandCodeEnabled, MonitoringOption.CommandCode);
             return menu;
         }
 
@@ -574,12 +603,19 @@ namespace TriQuotaWidget
             return RefreshAsync(MonitoringOption.DeepSeek, true, false);
         }
 
+        public Task RefreshCommandCodeOnlyAsync()
+        {
+            return RefreshAsync(MonitoringOption.CommandCode, true, false);
+        }
+
         private async Task RefreshAsync(MonitoringOption? provider, bool force, bool automatic)
         {
             if (_collector == null || _allowClose || (automatic && !_settings.AutoRefreshEnabled)
                 || (provider == MonitoringOption.Codex && !_settings.CodexEnabled)
                 || (provider == MonitoringOption.DeepSeek && !_settings.DeepSeekEnabled)
-                || (!_settings.AntigravityEnabled && !_settings.CodexEnabled && !_settings.DeepSeekEnabled)
+                || (provider == MonitoringOption.CommandCode && !_settings.CommandCodeEnabled)
+                || (!_settings.AntigravityEnabled && !_settings.CodexEnabled && !_settings.DeepSeekEnabled
+                    && !_settings.CommandCodeEnabled)
                 || !_refreshGate.Wait(0))
             {
                 return;
@@ -591,6 +627,7 @@ namespace TriQuotaWidget
                 CancellationToken antigravity = _antigravityLifetime.Token;
                 CancellationToken codex = _codexLifetime.Token;
                 CancellationToken deepSeek = _deepSeekLifetime.Token;
+                CancellationToken commandCode = _commandCodeLifetime.Token;
                 RebuildContent();
 
                 TriQuotaSnapshot result;
@@ -608,15 +645,23 @@ namespace TriQuotaWidget
                         DeepSeek = await _collector.CollectDeepSeekAsync(force, _settings.QueryOnlyWhenRunning, deepSeek)
                     };
                 }
+                else if (provider == MonitoringOption.CommandCode)
+                {
+                    result = new TriQuotaSnapshot
+                    {
+                        CommandCode = await _collector.CollectCommandCodeAsync(commandCode)
+                    };
+                }
                 else
                 {
-                    result = await _collector.CollectAsync(_settings, force, force, antigravity, codex, deepSeek);
+                    result = await _collector.CollectAsync(_settings, force, force, antigravity, codex, deepSeek, commandCode);
                 }
 
                 bool hasAntigravity = result.Antigravity != null && !antigravity.IsCancellationRequested;
                 bool hasCodex = result.Codex != null && !codex.IsCancellationRequested;
                 bool hasDeepSeek = result.DeepSeek != null && !deepSeek.IsCancellationRequested;
-                if (!_allowClose && (hasAntigravity || hasCodex || hasDeepSeek))
+                bool hasCommandCode = result.CommandCode != null && !commandCode.IsCancellationRequested;
+                if (!_allowClose && (hasAntigravity || hasCodex || hasDeepSeek || hasCommandCode))
                 {
                     if (_snapshot == null)
                     {
@@ -625,6 +670,7 @@ namespace TriQuotaWidget
                     if (hasAntigravity) { _snapshot.Antigravity = result.Antigravity; }
                     if (hasCodex) { _snapshot.Codex = result.Codex; }
                     if (hasDeepSeek) { _snapshot.DeepSeek = result.DeepSeek; }
+                    if (hasCommandCode) { _snapshot.CommandCode = result.CommandCode; }
                     _snapshot.FetchedAt = result.FetchedAt ?? DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
                     SyncLastUpdated();
                 }
@@ -1103,7 +1149,7 @@ namespace TriQuotaWidget
 
         private void EnterCompact()
         {
-            MinWidth = CompactMinWidth;
+            MinWidth = ResolveCompactMinWidth(_settings);
             double w = Width > 0.0 ? Width : ActualWidth;
             double h = Height > 0.0 ? Height : ActualHeight;
             if (h >= HeightBreakpoint && w > 0.0)
@@ -1112,7 +1158,7 @@ namespace TriQuotaWidget
                 _lastExpandedHeight = h;
             }
             _settings.CompactMode = true;
-            Width = CompactDefaultWidth;
+            Width = ResolveCompactWidth(_settings);
             Height = CompactDefaultHeight;
             ClampToVirtualScreen();
             _layoutMode = ComputeLayoutMode();
@@ -1223,7 +1269,7 @@ namespace TriQuotaWidget
 
         private void ApplyLayoutMinWidth(int mode)
         {
-            double minWidth = mode == 0 ? CompactMinWidth : ExpandedMinWidth;
+            double minWidth = mode == 0 ? ResolveCompactMinWidth(_settings) : ExpandedMinWidth;
             MinWidth = minWidth;
             if (mode != 0)
             {
@@ -1256,6 +1302,7 @@ namespace TriQuotaWidget
             if (_settings.AntigravityEnabled) { dots.Children.Add(BuildStatusDot(AntigravityAccentStart, GetAntigravityState())); }
             if (_settings.CodexEnabled) { dots.Children.Add(BuildStatusDot(CodexAccentStart, GetCodexState())); }
             if (_settings.DeepSeekEnabled) { dots.Children.Add(BuildStatusDot(DeepSeekAccentStart, GetDeepSeekState())); }
+            if (_settings.CommandCodeEnabled) { dots.Children.Add(BuildStatusDot(CommandCodeAccentStart, GetCommandCodeState())); }
             Grid.SetColumn(dots, 0);
             bar.Children.Add(dots);
 
@@ -1383,6 +1430,15 @@ namespace TriQuotaWidget
             return _snapshot.DeepSeek.State;
         }
 
+        private string GetCommandCodeState()
+        {
+            if (_snapshot == null || _snapshot.CommandCode == null)
+            {
+                return "loading";
+            }
+            return _snapshot.CommandCode.State;
+        }
+
         private FrameworkElement BuildCompactBar()
         {
             Grid bar = new Grid();
@@ -1417,6 +1473,14 @@ namespace TriQuotaWidget
                 string state;
                 GetCompactDeepSeek(_snapshot != null ? _snapshot.DeepSeek : null, english, out value, out state);
                 pills.Children.Add(BuildCompactPill("DS ", value, DeepSeekAccentStart, state, pills.ColumnDefinitions.Count));
+                pills.ColumnDefinitions.Add(MakeColumn(new GridLength(1.0, GridUnitType.Star)));
+            }
+            if (_settings.CommandCodeEnabled)
+            {
+                string value;
+                string state;
+                GetCompactCommandCode(_snapshot != null ? _snapshot.CommandCode : null, english, out value, out state);
+                pills.Children.Add(BuildCompactPill("CC ", value, CommandCodeAccentStart, state, pills.ColumnDefinitions.Count));
                 pills.ColumnDefinitions.Add(MakeColumn(new GridLength(1.0, GridUnitType.Star)));
             }
 
@@ -1521,6 +1585,30 @@ namespace TriQuotaWidget
             stateKey = "error";
         }
 
+        private void GetCompactCommandCode(CommandCodeQuota quota, bool english, out string value, out string stateKey)
+        {
+            value = "—";
+            stateKey = "muted";
+            if (quota == null)
+            {
+                return;
+            }
+            if (string.Equals(quota.State, "ready", StringComparison.OrdinalIgnoreCase))
+            {
+                value = FormatCompactPercent(quota.FiveHour) + " · " + FormatCompactPercent(quota.Weekly);
+                stateKey = "bright";
+                return;
+            }
+            if (string.Equals(quota.State, "not_configured", StringComparison.OrdinalIgnoreCase))
+            {
+                value = english ? "No Key" : "未配置";
+                stateKey = "muted";
+                return;
+            }
+            value = english ? "Error" : "错误";
+            stateKey = "error";
+        }
+
         private FrameworkElement BuildCompactPill(string prefix, string value, Color prefixColor, string stateKey, int column)
         {
             Border pill = new Border();
@@ -1585,6 +1673,7 @@ namespace TriQuotaWidget
             if (_settings.AntigravityEnabled) { cards.Add(BuildAntigravityCard()); }
             if (_settings.CodexEnabled) { cards.Add(BuildCodexCard()); }
             if (_settings.DeepSeekEnabled) { cards.Add(BuildDeepSeekCard()); }
+            if (_settings.CommandCodeEnabled) { cards.Add(BuildCommandCodeCard()); }
 
             if (mode == 1)
             {
@@ -1822,6 +1911,175 @@ namespace TriQuotaWidget
                 }));
             }
             return WrapCard(body, DeepSeekAccentStart, DeepSeekAccentEnd);
+        }
+
+        private Border BuildCommandCodeCard()
+        {
+            StackPanel body = new StackPanel();
+            body.Orientation = Orientation.Vertical;
+            CommandCodeQuota quota = _snapshot != null ? _snapshot.CommandCode : null;
+
+            List<UIElement> badges = new List<UIElement>();
+            if (quota != null)
+            {
+                if (!string.IsNullOrEmpty(quota.PlanName))
+                {
+                    badges.Add(MakeBadge(
+                        quota.PlanName.Trim().ToUpperInvariant(),
+                        Color.FromArgb(0x24, 0xF9, 0x73, 0x16),
+                        Color.FromArgb(0x44, 0xF9, 0x73, 0x16),
+                        Color.FromRgb(0xFD, 0xBA, 0x74)));
+                }
+                if (!string.IsNullOrEmpty(quota.PlanStatus)
+                    && !string.Equals(quota.PlanStatus.Trim(), "active", StringComparison.OrdinalIgnoreCase))
+                {
+                    badges.Add(MakeBadge(
+                        quota.PlanStatus.Trim().ToUpperInvariant(),
+                        Color.FromArgb(0x22, 0xF5, 0x9E, 0x0B),
+                        Color.FromArgb(0x44, 0xF5, 0x9E, 0x0B),
+                        Color.FromRgb(0xFC, 0xD3, 0x4D)));
+                }
+            }
+            body.Children.Add(BuildCardHeader("Command Code", badges.ToArray()));
+
+            if (quota == null)
+            {
+                body.Children.Add(BuildPlaceholder());
+            }
+            else if (string.Equals(quota.State, "ready", StringComparison.OrdinalIgnoreCase))
+            {
+                body.Children.Add(BuildCommandCodeReadyBody(quota));
+            }
+            else if (string.Equals(quota.State, "not_configured", StringComparison.OrdinalIgnoreCase))
+            {
+                body.Children.Add(BuildCommandCodeSetupBody());
+            }
+            else
+            {
+                body.Children.Add(BuildErrorBody(quota.Error, delegate
+                {
+                    FireAndForget(RefreshCommandCodeOnlyAsync());
+                }));
+            }
+            return WrapCard(body, CommandCodeAccentStart, CommandCodeAccentEnd);
+        }
+
+        private FrameworkElement BuildCommandCodeReadyBody(CommandCodeQuota quota)
+        {
+            StackPanel body = new StackPanel();
+            body.Orientation = Orientation.Vertical;
+
+            if (quota.FiveHour != null || quota.Weekly != null)
+            {
+                body.Children.Add(BuildMetricBlock(
+                    L("5小时", "5h"),
+                    quota.FiveHour,
+                    IsEnglish,
+                    CommandCodeBarStart,
+                    CommandCodeBarEnd,
+                    17.0,
+                    new Thickness(0.0)));
+                body.Children.Add(BuildMetricBlock(
+                    L("周额度", "Weekly"),
+                    quota.Weekly,
+                    IsEnglish,
+                    CommandCodeBarStart,
+                    CommandCodeBarEnd,
+                    17.0,
+                    new Thickness(0.0, 3.0, 0.0, 0.0)));
+            }
+            else
+            {
+                TextBlock noWindows = MakeText(
+                    L("按量计费，未返回 5 小时 / 周窗口额度", "Pay-as-you-go: no 5-hour / weekly windows reported"),
+                    9.5,
+                    FontWeights.Normal,
+                    SoftLabelBrush);
+                noWindows.TextWrapping = TextWrapping.Wrap;
+                noWindows.Margin = new Thickness(0.0, 2.0, 0.0, 0.0);
+                body.Children.Add(noWindows);
+            }
+
+            bool hasDays = quota.DaysLeft.HasValue && quota.DaysLeft.Value >= 0;
+            if (quota.HasCreditsInfo || hasDays)
+            {
+                Border detailPill = new Border();
+                detailPill.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
+                detailPill.Padding = new Thickness(7.0, 2.0, 7.0, 2.0);
+                detailPill.CornerRadius = new CornerRadius(8.0);
+                detailPill.Background = SlotBackgroundBrush;
+                detailPill.BorderBrush = SlotBorderBrush;
+                detailPill.BorderThickness = new Thickness(1.0);
+
+                WrapPanel details = new WrapPanel();
+                details.Orientation = Orientation.Horizontal;
+                if (quota.HasCreditsInfo)
+                {
+                    AddDetailSegment(details, L("剩余", "Left"), FormatMoney("USD", quota.MonthlyCredits));
+                    if (quota.PurchasedCredits > 0.0005)
+                    {
+                        AddDetailSeparator(details);
+                        AddDetailSegment(details, L("加量", "Extra"), FormatMoney("USD", quota.PurchasedCredits));
+                    }
+                    if (quota.FreeCredits > 0.0005)
+                    {
+                        AddDetailSeparator(details);
+                        AddDetailSegment(details, L("赠送", "Bonus"), FormatMoney("USD", quota.FreeCredits));
+                    }
+                }
+                if (hasDays)
+                {
+                    if (quota.HasCreditsInfo)
+                    {
+                        AddDetailSeparator(details);
+                    }
+                    string days = quota.DaysLeft.Value.ToString(CultureInfo.InvariantCulture)
+                        + L("天", "d");
+                    AddDetailSegment(details, L("续费", "Renews"), days);
+                }
+                detailPill.Child = details;
+                body.Children.Add(detailPill);
+            }
+            return body;
+        }
+
+        private FrameworkElement BuildCommandCodeSetupBody()
+        {
+            StackPanel body = new StackPanel();
+            body.Orientation = Orientation.Vertical;
+
+            Border badge = MakeBadge(
+                L("未配置", "Not Configured"),
+                Color.FromArgb(0x22, 0xF9, 0x73, 0x16),
+                Color.FromArgb(0x44, 0xF9, 0x73, 0x16),
+                Color.FromRgb(0xFD, 0xBA, 0x74));
+            badge.Margin = new Thickness(0.0);
+            badge.HorizontalAlignment = HorizontalAlignment.Left;
+            body.Children.Add(badge);
+
+            TextBlock hint = MakeText(
+                L("未找到 Command Code 密钥：请在 DSH 设置 → Command Code 登录，或运行 cmd login / cmdc login。",
+                    "No Command Code key: sign in from DSH Settings → Command Code, or run cmd login / cmdc login."),
+                9.5,
+                FontWeights.Normal,
+                SoftLabelBrush);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(0.0, 3.0, 0.0, 0.0);
+            body.Children.Add(hint);
+
+            Button retry = CreatePillButton(
+                L("重新检测", "Recheck"),
+                L("重新读取 DSH / Command Code 密钥并查询", "Read the DSH / Command Code key again and query"),
+                CommandCodeAccentStart,
+                Color.FromRgb(0xFE, 0xD7, 0xAA),
+                delegate
+                {
+                    FireAndForget(RefreshCommandCodeOnlyAsync());
+                });
+            retry.HorizontalAlignment = HorizontalAlignment.Left;
+            retry.Margin = new Thickness(0.0, 4.0, 0.0, 0.0);
+            body.Children.Add(retry);
+            return body;
         }
 
         private Border WrapCard(UIElement body, Color accentStart, Color accentEnd)

@@ -25,6 +25,9 @@ namespace TriQuotaWidget
             RunTest("DeepSeek credentials path and Platform wallet parsing", TestDeepSeekAccountParsing);
             RunTest("DeepSeek Platform rejects malformed wallet amounts", TestInvalidDeepSeekWalletAmounts);
             RunTest("DeepSeek stale probe pair upgrade", TestDeepSeekProbeUpgrade);
+            RunTest("Command Code billing and rolling-window parsing", TestCommandCodeBillingParsing);
+            RunTest("Command Code key resolution (DSH credentials, CLI auth)", TestCommandCodeKeyParsing);
+            RunTest("Command Code rejects unusable billing payloads", TestCommandCodeBillingRejectsUnusable);
             RunTest("Monitoring settings defaults and disabled providers", TestMonitoringSettings);
             RunTest("Countdown formatting (zh/en days, hours, minutes, soon)", TestCountdownFormatting);
             RunTest("Settings normalization and auto-start command formatting", TestSettingsAndAutoStartHelpers);
@@ -371,6 +374,111 @@ namespace TriQuotaWidget
             }
         }
 
+        private static void TestCommandCodeBillingParsing()
+        {
+            DateTime now = new DateTime(2026, 12, 18, 0, 0, 0, DateTimeKind.Utc);
+            long nowMs = (long)(now - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            string fiveReset = (nowMs + 3L * 3600L * 1000L).ToString(CultureInfo.InvariantCulture);
+            string weekReset = (nowMs + 6L * 86400L * 1000L).ToString(CultureInfo.InvariantCulture);
+            string periodEnd = (nowMs + 20L * 86400L * 1000L).ToString(CultureInfo.InvariantCulture);
+            string credits = "{\"credits\":{\"monthlyCredits\":42.5,\"purchasedCredits\":10,\"freeCredits\":2.5,"
+                + "\"planId\":\"individual-goat-v1\"},"
+                + "\"windowLimits\":{\"limited\":true,"
+                + "\"fiveHour\":{\"used\":76,\"cap\":90,\"exceeded\":false,\"resetAt\":" + fiveReset + "},"
+                + "\"weekly\":{\"used\":170,\"cap\":180,\"exceeded\":false,\"resetAt\":" + weekReset + "}}}";
+            string subscriptions = "{\"data\":{\"planId\":\"individual-goat-v1\",\"status\":\"active\","
+                + "\"currentPeriodEnd\":" + periodEnd + "}}";
+
+            CommandCodeQuota quota = QuotaCollector.ParseCommandCodeBilling(credits, subscriptions, now);
+            AssertTrue(quota.Ok, "Command Code billing should be ready");
+            AssertEqualString("ready", quota.State, "Command Code state");
+            AssertEqualString("GOAT", quota.PlanName, "Command Code plan name");
+            AssertEqualString("active", quota.PlanStatus, "Command Code plan status");
+            AssertEqualDouble(42.5, quota.MonthlyCredits, 1e-9, "Command Code monthly credits");
+            AssertEqualDouble(10.0, quota.PurchasedCredits, 1e-9, "Command Code purchased credits");
+            AssertEqualDouble(2.5, quota.FreeCredits, 1e-9, "Command Code free credits");
+            AssertTrue(quota.HasCreditsInfo, "Command Code credits should be reported");
+            AssertTrue(quota.FiveHour != null && quota.Weekly != null, "Command Code both windows");
+            AssertEqualDouble(15.6, quota.FiveHour.RemainingPercent, 0.05, "Command Code 5h remaining %");
+            AssertEqualDouble(5.6, quota.Weekly.RemainingPercent, 0.05, "Command Code weekly remaining %");
+            AssertTrue(quota.FiveHour.ResetInSeconds.HasValue && quota.FiveHour.ResetInSeconds.Value > 0,
+                "Command Code 5h reset countdown");
+            AssertTrue(quota.DaysLeft.HasValue && quota.DaysLeft.Value == 20, "Command Code renewal days");
+
+            AssertEqualString("GOAT", QuotaCollector.ResolveCommandCodePlanName("individual_goat_v1"),
+                "Underscores normalize to hyphens");
+            AssertEqualString("Pro", QuotaCollector.ResolveCommandCodePlanName("individual-pro-v1"),
+                "Longest plan prefix wins");
+            AssertEqualString("enterprise-custom", QuotaCollector.ResolveCommandCodePlanName("enterprise_custom"),
+                "Unknown plan id stays readable");
+
+            CommandCodeQuota exhausted = QuotaCollector.ParseCommandCodeBilling(
+                credits.Replace("\"exceeded\":false", "\"exceeded\":true"), "", now);
+            AssertTrue(exhausted.Ok && exhausted.FiveHour != null, "Exhausted window should still parse");
+            AssertEqualDouble(0.0, exhausted.FiveHour.RemainingPercent, 1e-9, "Exceeded window clamps to zero");
+        }
+
+        private static void TestCommandCodeKeyParsing()
+        {
+            string key = "user_abcdefghijklmnop123456";
+            string[] inline = { "version: 2", "records:", "refs:", "  GEMLATCH_MCP_URL: http://127.0.0.1:1", "  COMMANDCODE_API_KEY: " + key };
+            AssertEqualString(key, QuotaCollector.ReadCommandCodeKeyFromDshCredentials(inline),
+                "Inline DSH credential");
+
+            string[] quoted = { "refs:", "  COMMANDCODE_API_KEY: '" + key + "' # DSH" };
+            AssertEqualString(key, QuotaCollector.ReadCommandCodeKeyFromDshCredentials(quoted),
+                "Quoted DSH credential");
+
+            string recordKey = "user_recordsecret12345678";
+            string[] referenced =
+            {
+                "records:",
+                "  abc-123:",
+                "    kind: secret",
+                "    payload:",
+                "      secret: " + recordKey,
+                "refs:",
+                "  COMMANDCODE_API_KEY: abc-123"
+            };
+            AssertEqualString(recordKey, QuotaCollector.ReadCommandCodeKeyFromDshCredentials(referenced),
+                "DSH credential record reference");
+
+            AssertTrue(QuotaCollector.ReadCommandCodeKeyFromDshCredentials(
+                new string[] { "refs:", "  COMMANDCODE_API_KEY: two words here" }) == null,
+                "Whitespace in a credential must be rejected");
+            AssertTrue(QuotaCollector.ReadCommandCodeKeyFromDshCredentials(
+                new string[] { "refs:", "  OTHER_KEY: " + key }) == null,
+                "Only COMMANDCODE_API_KEY is read");
+
+            string auth = "{\"apiKey\":\"" + key + "\",\"userName\":\"user\",\"authenticatedAt\":\"2026-12-18T00:00:00Z\"}";
+            AssertEqualString(key, QuotaCollector.ReadCommandCodeKeyFromCliAuth(auth), "CLI auth.json key");
+            AssertTrue(QuotaCollector.ReadCommandCodeKeyFromCliAuth("{\"apiKey\":\"short\"}") == null,
+                "Short CLI key must be rejected");
+            AssertTrue(QuotaCollector.ReadCommandCodeKeyFromCliAuth("not-json") == null,
+                "Malformed auth.json must be rejected");
+            AssertEqualString(key, QuotaCollector.NormalizeCommandCodeKey("Bearer " + key), "Bearer prefix is stripped");
+        }
+
+        private static void TestCommandCodeBillingRejectsUnusable()
+        {
+            DateTime now = new DateTime(2026, 12, 18, 0, 0, 0, DateTimeKind.Utc);
+            CommandCodeQuota empty = QuotaCollector.ParseCommandCodeBilling("{}", "", now);
+            AssertTrue(!empty.Ok && empty.State == "error", "Empty billing payload must be an error");
+            AssertEqualString("invalid_response", empty.ErrorCode, "Empty billing payload code");
+
+            CommandCodeQuota malformed = QuotaCollector.ParseCommandCodeBilling("not json", "", now);
+            AssertTrue(!malformed.Ok && malformed.ErrorCode == "parse_failed", "Malformed JSON must fail");
+
+            CommandCodeQuota uncapped = QuotaCollector.ParseCommandCodeBilling(
+                "{\"credits\":{\"monthlyCredits\":5},\"windowLimits\":{\"fiveHour\":{\"used\":0,\"cap\":0}}}", "", now);
+            AssertTrue(uncapped.Ok && uncapped.FiveHour == null, "A zero-cap window must not render as 0%");
+            CommandCodeQuota windows = QuotaCollector.ParseCommandCodeBilling(
+                "{\"windowLimits\":{\"weekly\":{\"used\":50,\"cap\":100,\"resetAt\":0}}}", "", now);
+            AssertTrue(windows.Ok && windows.Weekly != null && windows.Weekly.RemainingPercent == 50.0,
+                "A window without a reset time still reports its percentage");
+            AssertTrue(windows.Weekly.ResetInSeconds == null, "A missing reset time has no countdown");
+        }
+
         private static string CreateProbeTestDirectory()
         {
             foreach (string parent in new[] { Path.GetTempPath(), Environment.CurrentDirectory,
@@ -429,14 +537,17 @@ namespace TriQuotaWidget
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             AppSettings settings = serializer.Deserialize<AppSettings>("{\"RefreshIntervalSeconds\":30}");
             AssertTrue(settings.AutoRefreshEnabled && settings.AntigravityEnabled
-                && settings.CodexEnabled && settings.DeepSeekEnabled, "Existing settings default to enabled");
+                && settings.CodexEnabled && settings.DeepSeekEnabled && settings.CommandCodeEnabled,
+                "Existing settings default to enabled");
             settings.AutoRefreshEnabled = false;
             settings.AntigravityEnabled = false;
             settings.CodexEnabled = false;
             settings.DeepSeekEnabled = false;
+            settings.CommandCodeEnabled = false;
             settings = serializer.Deserialize<AppSettings>(serializer.Serialize(settings));
             AssertTrue(!settings.AutoRefreshEnabled && !settings.AntigravityEnabled
-                && !settings.CodexEnabled && !settings.DeepSeekEnabled, "Switch settings round trip");
+                && !settings.CodexEnabled && !settings.DeepSeekEnabled && !settings.CommandCodeEnabled,
+                "Switch settings round trip");
             using (QuotaCollector collector = new QuotaCollector())
             {
                 TriQuotaSnapshot result = collector.CollectAsync(settings, true, true).GetAwaiter().GetResult();
